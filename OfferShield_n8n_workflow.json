@@ -1,0 +1,249 @@
+{
+  "name": "OfferShield AI Backend",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "offer-analyzer",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        240
+      ],
+      "id": "webhook-node-id",
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ typeof $binary !== 'undefined' && Object.keys($binary).length > 0 }}",
+                    "rightValue": "true",
+                    "operator": "equals"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputLabel": "PDF Upload"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ typeof $binary === 'undefined' || Object.keys($binary).length === 0 }}",
+                    "rightValue": "true",
+                    "operator": "equals"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputLabel": "Text Paste"
+            }
+          ]
+        },
+        "defaultTarget": 1
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        220,
+        240
+      ],
+      "id": "switch-node-id",
+      "name": "Route Input"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "={{ Object.keys($binary || {})[0] || 'file' }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        460,
+        140
+      ],
+      "id": "extract-pdf-node-id",
+      "name": "Extract From PDF"
+    },
+    {
+      "parameters": {
+        "jsCode": "// This node normalizes input from either the PDF branch or the direct text branch\nconst items = input.all();\nconst results = [];\n\nfor (const item of items) {\n  let extractedText = \"\";\n  \n  // Case 1: Text extracted from PDF (Extract From PDF node output)\n  if (item.json.text !== undefined) {\n    extractedText = item.json.text;\n  } \n  // Case 2: Direct text body from Webhook\n  else if (item.json.body && item.json.body.content !== undefined) {\n    extractedText = item.json.body.content;\n  }\n  // Case 3: Fallback check for any direct json.content\n  else if (item.json.content !== undefined) {\n    extractedText = item.json.content;\n  }\n  \n  results.push({\n    json: {\n      text: extractedText\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        240
+      ],
+      "id": "normalize-text-node-id",
+      "name": "Normalize Text"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = input.all();\nconst results = [];\n\nfor (const item of items) {\n  const text = item.json.text || \"\";\n  const normalizedText = text.toLowerCase();\n  const detectedIndicators = [];\n  let ruleScore = 0;\n  \n  const rules = [\n    { pattern: \"registration fee\", weight: 25, label: \"Registration fee requested\" },\n    { pattern: \"security deposit\", weight: 25, label: \"Security deposit requested\" },\n    { pattern: \"processing fee\", weight: 25, label: \"Processing fee requested\" },\n    { pattern: \"training fee\", weight: 25, label: \"Training fee requested\" },\n    { pattern: \"pay now\", weight: 25, label: \"Request for immediate payment\" },\n    { pattern: \"urgent\", weight: 15, label: \"High urgency wording\" },\n    { pattern: \"today only\", weight: 15, label: \"Limited time pressure\" },\n    { pattern: \"reply immediately\", weight: 15, label: \"Demand for immediate reply\" },\n    { pattern: \"without interview\", weight: 15, label: \"Offer letter without interview\" },\n    { pattern: \"selected directly\", weight: 15, label: \"Direct selection claim\" },\n    { pattern: \"direct selection\", weight: 15, label: \"Direct selection claim\" },\n    { pattern: \"upi\", weight: 15, label: \"UPI payment requested\" },\n    { pattern: \"gpay\", weight: 15, label: \"Google Pay payment requested\" },\n    { pattern: \"paytm\", weight: 15, label: \"Paytm payment requested\" }\n  ];\n  \n  for (const rule of rules) {\n    if (normalizedText.includes(rule.pattern)) {\n      ruleScore += rule.weight;\n      detectedIndicators.push(rule.label);\n    }\n  }\n  \n  // Regex check for free email domains (gmail, yahoo, etc.)\n  const freeEmailRegex = /[a-zA-Z0-9._%+-]+@(gmail|yahoo|hotmail|outlook)\\.com/i;\n  if (freeEmailRegex.test(normalizedText)) {\n    ruleScore += 20;\n    detectedIndicators.push(\"Free email domain used for HR/business\");\n  }\n  \n  ruleScore = Math.min(ruleScore, 95);\n  \n  results.push({\n    json: {\n      text,\n      ruleScore,\n      detectedIndicators\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        240
+      ],
+      "id": "rule-engine-node-id",
+      "name": "Rule Engine"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={{ $env[\"GE\"] || \"dalo\" }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [\n    {\n      \"parts\": [\n        {\n          \"text\": \"You are OfferShield AI, an expert cybersecurity assistant specializing in detecting fake internship and job offers.\\n\\nAnalyze the following offer text using the details extracted by our rules.\\n\\nOffer Text:\\n\\\"\\\"\\\"\\n\" + $json.text + \"\\n\\\"\\\"\\\"\\n\\nRule-based detection results:\\n- Score: \" + $json.ruleScore + \"/95\\n- Detected Indicators: \" + JSON.stringify($json.detectedIndicators) + \"\\n\\nPerform a thorough analysis. Note that if the text mentions phrases like 'never asks for registration fees' or 'we do not charge security deposits', the rule scanner might have falsely flagged it. Correct any false positives by lowering the final score. If the offer is legitimate, classify it as 'Safe' with a low score (e.g. under 20). If it asks for money, registration fees, security deposits, or direct selection without interview, classify it as 'High Risk' or 'Suspicious' and increase the score appropriately.\\n\\nReturn ONLY a JSON object matching this schema. Do not output any markdown blocks (like ```json ... ```), only the raw JSON structure:\\n{\\n  \\\"company\\\": \\\"Company Name (or Unknown if not mentioned)\\\",\\n  \\\"risk\\\": \\\"Safe\\\" | \\\"Suspicious\\\" | \\\"High Risk\\\",\\n  \\\"score\\\": number (0 to 100),\\n  \\\"summary\\\": \\\"A concise 1-2 sentence AI explanation of the assessment\\\",\\n  \\\"fraudIndicators\\\": [\\\"List of specific issues found, like 'Gmail domain for business', 'Security deposit requested', etc.\\\"],\\n  \\\"verificationSteps\\\": [\\\"Concrete steps to verify this specific offer, like 'Verify official domain', 'Contact placement office', etc.\\\"]\\n}\"\n        }\n      ]\n    }\n  ],\n  \"generationConfig\": {\n    \"responseMimeType\": \"application/json\"\n  }\n}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1140,
+        240
+      ],
+      "id": "gemini-analysis-node-id",
+      "name": "Gemini Analysis"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = input.all();\nconst results = [];\n\nfor (const item of items) {\n  try {\n    const textResponse = item.json.candidates[0].content.parts[0].text;\n    const parsedResponse = JSON.parse(textResponse.trim());\n    results.push({\n      json: parsedResponse\n    });\n  } catch (err) {\n    results.push({\n      json: {\n        company: \"Unknown\",\n        risk: \"Suspicious\",\n        score: 50,\n        summary: \"Failed to parse response from Gemini: \" + err.message,\n        fraudIndicators: [\"Parsing error\"],\n        verificationSteps: [\"Manually inspect offer letter details\"]\n      }\n    });\n  }\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        240
+      ],
+      "id": "parse-response-node-id",
+      "name": "Parse Response"
+    },
+    {
+      "parameters": {
+        "responseBody": "={{ $json }}"
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        240
+      ],
+      "id": "respond-node-id",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Route Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Input": {
+      "main": [
+        [
+          {
+            "node": "Extract From PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract From PDF": {
+      "main": [
+        [
+          {
+            "node": "Normalize Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Text": {
+      "main": [
+        [
+          {
+            "node": "Rule Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rule Engine": {
+      "main": [
+        [
+          {
+            "node": "Gemini Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
